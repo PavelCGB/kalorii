@@ -1,14 +1,22 @@
 name = "kalorii-ai"
 main = "worker.js"
 compatibility_date = "2026-11-01"
+workers_dev = true
 
-# Бесплатный Workers AI: 10 000 нейронов в день, ключи не нужны
 [ai]
 binding = "AI"
 
-# Счётчик «20 фото в день на устройство»
-# 1) npx wrangler kv namespace create KV
-# 2) вставь сюда id из ответа
-[[kv_namespaces]]
-binding = "KV"
-id = "ВСТАВЬ_ID_ПОСЛЕ_СОЗДАНИЯ"
+[[durable_objects.bindings]]
+name = "DEVICE_QUOTA"
+class_name = "DeviceQuota"
+
+[[migrations]]
+tag = "device-quota-v1"
+new_sqlite_classes = ["DeviceQuota"]
+
+[[ratelimits]]
+name = "NETWORK_LIMIT"
+namespace_id = "472961"
+[ratelimits.simple]
+limit = 24
+period = 60
