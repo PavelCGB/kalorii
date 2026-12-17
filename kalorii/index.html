@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f4f7ef">
+  <meta name="kalorii-ai-url" content="">
   <title>Калории</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
@@ -282,6 +283,9 @@
           </select>
         </label>
         <label class="check"><input type="checkbox" id="plAvoidPrev" checked> Не повторять блюда из прошлого плана</label>
+      <label class="field">Что уже есть дома
+        <textarea id="plPantry" rows="2" placeholder="Например: 6 яиц, пачка риса, 200 г сыра"></textarea>
+      </label>
         <label class="field">Что люблю, чего не ем, пожелания
           <textarea id="plPrefs" rows="3" placeholder="Например: люблю курицу и гречку, не ем рыбу, обед беру с собой"></textarea>
         </label>
@@ -332,11 +336,11 @@
       </div>
       <p id="goalCheck" class="muted small"></p>
 
-      <h3>Распознавание фото (ИИ)</h3>
-      <label class="field">Сервер приложения (уже встроенный ИИ, бесплатно)
+      <h3>ИИ для фото и меню</h3>
+      <label class="field">Адрес сервера ИИ
         <input id="sAiUrl" autocomplete="off" placeholder="https://kalorii-ai.xxx.workers.dev">
       </label>
-      <p class="muted small">Если адрес вписан — фото распознаёт бесплатный сервер, ключи не нужны. Остальное (модель и ключ ниже) — необязательно, для тех, кто хочет свою модель.</p>
+      <p id="sAiStatus" class="muted small"></p>
       <label class="field">Модель
         <!-- shortcut: бесплатные модели OpenRouter периодически меняются; если модель пропала — замени id по openrouter.ai/models?q=free -->
         <select id="sModel">

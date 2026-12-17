@@ -936,37 +936,43 @@ const AI_SYSTEM = `Ты — нутрициолог в приложении дл�
 
 let sdkPromise = null;
 
-// ---------- бесплатный сервер распознавания (Cloudflare Worker, см. cloudflare/) ----------
-// Адрес можно вписать сюда или в настройках приложения. Ключи в приложении не нужны.
-const AI_PROXY_DEFAULT = '';
+// ---------- общий сервер ИИ (Cloudflare Worker, см. cloudflare/) ----------
+const AI_PROXY_DEFAULT = $('meta[name="kalorii-ai-url"]')?.content.trim() || '';
 const proxyUrl = () => (settings.aiUrl || AI_PROXY_DEFAULT).trim();
 const deviceId = () => {
   let id = localStorage.getItem('kc_device');
   if (!id) { id = uid() + uid(); localStorage.setItem('kc_device', id); }
   return id;
 };
-async function askProxy(content, system) {
+async function askProxy(content, system, task) {
   const img = content.find((b) => b.type === 'image');
   const text = content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-  const r = await fetch(proxyUrl(), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      id: deviceId(),
-      prompt: text,
-      system,
-      ...(img ? { image: img.source.data, mediaType: img.source.media_type } : {}),
-    }),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.error || 'HTTP ' + r.status), { status: r.status, proxyMsg: j.error });
+  let r;
+  try {
+    r = await fetch(proxyUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: deviceId(),
+        prompt: text,
+        system,
+        task,
+        ...(img ? { image: img.source.data, mediaType: img.source.media_type } : {}),
+      }),
+    });
+  } catch {
+    throw Object.assign(new Error('Нет связи с сервером ИИ. Проверь интернет или попробуй позже.'), { status: 0 });
+  }
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw Object.assign(new Error(j?.error || 'HTTP ' + r.status), { status: r.status, proxyMsg: j?.error });
+  if (!j || typeof j !== 'object' || Array.isArray(j)) throw new SyntaxError('no json object');
   return j;
 }
 
-async function askAI(content, system = AI_SYSTEM) {
+async function askAI(content, system = AI_SYSTEM, task = 'lookup') {
   const hasImage = Array.isArray(content) && content.some((b) => b.type === 'image');
   if (proxyUrl() && (hasImage || !settings.apiKey)) {
-    try { return await askProxy(content, system); }
+    try { return await askProxy(content, system, task); }
     catch (e) { if (!settings.apiKey) throw e; } // свой ключ есть — пробуем через него
   }
   if (!settings.apiKey) throw new Error('NO_KEY');
@@ -1046,7 +1052,8 @@ function aiErr(e) {
 const noKeyHtml = '<p class="pad">Для фото нужен ключ API (бесплатный — на openrouter.ai) или адрес своего сервера ИИ в настройках. <button class="link" data-open-settings>Открыть настройки</button></p>';
 
 function renderAiResults(box, res) {
-  const items = (res.items || []).map((i) => ({
+  const resultItems = Array.isArray(res.items) ? res.items : [];
+  const items = resultItems.filter((i) => i && typeof i.name === 'string' && i.name.trim()).map((i) => ({
     name: String(i.name || 'Блюдо'),
     per100: { kcal: num(i.kcal), p: num(i.protein), f: num(i.fat), c: num(i.carbs) },
     suggestGrams: i.grams ? num(i.grams) : null,
@@ -1054,7 +1061,7 @@ function renderAiResults(box, res) {
     source: 'ai',
   }));
   box.innerHTML =
-    (items.length ? section('Ответ ИИ — нажми, чтобы добавить', items) : '<p class="muted pad">Ничего не распознано</p>') +
+    (items.length ? section('Оценка ИИ · проверь перед добавлением', items) : '<p class="muted pad">Ничего не распознано</p>') +
     (res.note ? `<p class="muted small pad">${esc(res.note)}</p>` : '');
 }
 
@@ -1300,6 +1307,7 @@ function openPlan() {
   $('#plStores').innerHTML = checksHtml(STORES, f.stores, storeBadge);
   $('#plTech').innerHTML = checksHtml(TECH, f.tech);
   $('#plPrefs').value = f.prefs;
+  $('#plPantry').value = f.pantry || '';
   $('#plTreats').value = f.treats || '';
   $('#plVariety').value = f.variety || 'mix';
   $('#plAvoidPrev').checked = f.avoidPrev ?? true;
@@ -1312,6 +1320,7 @@ $('#openPlan').addEventListener('click', () => { hide('#settings'); openPlan(); 
 function planBrief(f) {
   const g = settings.goals;
   return `Бюджет на неделю: ${f.budget} ₽. Магазины: ${f.stores.join(', ')}. Кухонная техника: ${f.tech.join(', ')}. ` +
+    (f.pantry ? `Уже есть дома: ${f.pantry}. По возможности используй эти продукты в меню и не добавляй их в покупки, если количества хватит. ` : '') +
     `Пожелания: ${f.prefs || 'нет'}. Дневная норма: ${g.kcal} ккал, белки ${g.p} г, жиры ${g.f} г, углеводы ${g.c} г.`;
 }
 const menuText = () => plan.menu.days.map((d) => d.day + ': ' +
@@ -1341,14 +1350,29 @@ ${menuText()}
   recipes: (f) => `${planBrief(f)}
 Меню на неделю:
 ${menuText()}
-Напиши рецепты всех разных блюд из меню (без повторов), только под указанную технику, с режимами (температура, время). Укажи, на сколько порций готовить сразу.
+Напиши короткие рецепты всех разных блюд из меню (без повторов), только под указанную технику, с режимами (температура, время). Укажи, на сколько порций готовить сразу. Для каждого блюда дай 2–4 коротких шага.
 Формат: {"recipes":[{"name":"...","portions":число,"appliance":"...","time":"например 25 мин","ingredients":["300 г гречки"],"steps":["..."]}]}`,
 };
 const PLAN_WAIT = { menu: 'Составляю меню на неделю…', shop: 'Составляю список покупок…', recipes: 'Пишу рецепты…' };
+const PLAN_SETUP_MESSAGE = 'Для плана нужен сервер ИИ или личный ключ в настройках ⚙️.';
+
+function completePlanPart(kind, res) {
+  if (kind === 'menu') {
+    return Array.isArray(res.days) && res.days.length === 7 &&
+      res.days.every((day) => day?.day && Object.keys(MEALS).every((key) => day.meals?.[key]?.name) &&
+        (day.treats == null || Array.isArray(day.treats) && day.treats.every((treat) => treat?.name)));
+  }
+  if (kind === 'shop') {
+    return Array.isArray(res.stores) && res.stores.every((store) =>
+      store?.store && Array.isArray(store.items) && store.items.every((item) => item?.name));
+  }
+  return Array.isArray(res.recipes) && res.recipes.length > 0 && res.recipes.every((recipe) =>
+    recipe?.name && Array.isArray(recipe.ingredients) && Array.isArray(recipe.steps));
+}
 
 async function makePlanPart(kind) {
   if (planBusy) return;
-  if (!settings.apiKey) return setPlanStatus('Для плана нужен ключ API в настройках ⚙️.');
+  if (!settings.apiKey && !proxyUrl()) return setPlanStatus(PLAN_SETUP_MESSAGE);
   let f = plan?.form;
   if (kind === 'menu') {
     f = readPlanForm();
@@ -1358,9 +1382,8 @@ async function makePlanPart(kind) {
   planBusy = true;
   setPlanStatus('🤖 ' + PLAN_WAIT[kind] + ' Это может занять до минуты.');
   try {
-    const res = await askAI([{ type: 'text', text: PLAN_PROMPTS[kind](f) }], PLAN_SYSTEM);
-    const ok = { menu: res.days?.length, shop: res.stores?.length, recipes: res.recipes?.length }[kind];
-    if (!ok) throw new SyntaxError('empty');
+    const res = await askAI([{ type: 'text', text: PLAN_PROMPTS[kind](f) }], PLAN_SYSTEM, kind);
+    if (!completePlanPart(kind, res)) throw new SyntaxError('incomplete plan');
     if (kind === 'menu') plan = { form: f, menu: res, shop: null, recipes: null };
     else plan[kind] = res;
     savePlan();
@@ -1368,7 +1391,7 @@ async function makePlanPart(kind) {
     setPlanStatus('');
     renderPlan();
   } catch (e) {
-    setPlanStatus(aiErr(e) || 'Для плана нужен ключ API в настройках ⚙️.');
+    setPlanStatus(aiErr(e) || PLAN_SETUP_MESSAGE);
   } finally {
     planBusy = false;
   }
@@ -1427,7 +1450,16 @@ function renderPlan() {
 $('#plMake').addEventListener('click', () => makePlanPart('menu'));
 
 // ---- план через чат Claude: копируем запрос, вставляем ответ ----
-const readPlanForm = () => ({ budget: num($('#plBudget').value), stores: checked('#plStores'), tech: checked('#plTech'), prefs: $('#plPrefs').value.trim(), treats: $('#plTreats').value.trim(), variety: $('#plVariety').value, avoidPrev: $('#plAvoidPrev').checked });
+const readPlanForm = () => ({
+  budget: num($('#plBudget').value),
+  stores: checked('#plStores'),
+  tech: checked('#plTech'),
+  pantry: $('#plPantry').value.trim(),
+  prefs: $('#plPrefs').value.trim(),
+  treats: $('#plTreats').value.trim(),
+  variety: $('#plVariety').value,
+  avoidPrev: $('#plAvoidPrev').checked,
+});
 
 $('#plCopy').addEventListener('click', async () => {
   const f = readPlanForm();
@@ -1532,7 +1564,9 @@ function openSettings() {
   $('#sK').value = g.kcal; $('#sP').value = g.p; $('#sF').value = g.f; $('#sC').value = g.c;
   $('#sKey').value = settings.apiKey;
   $('#sModel').value = settings.model;
-  $('#sAiUrl').value = settings.aiUrl || AI_PROXY_DEFAULT;
+  $('#sAiUrl').value = settings.aiUrl || '';
+  $('#sAiStatus').textContent = proxyUrl() ? 'Фото и меню доступны через сервер ИИ. Личный ключ необязателен.'
+    : 'Укажи адрес сервера ИИ для фото и меню. Также можно выбрать модель и добавить свой ключ.';
   goalCheck(); renderMyFoods();
   show('#settings');
 }
